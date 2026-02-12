@@ -120,10 +120,13 @@ Server 啟動後可至 http://localhost:8000/docs 查看 Swagger UI。
     "id": "call_abc123",
     "name": "get_weather",
     "arguments": {"city": "台北"},
-    "text": "讓我幫你查詢台北的天氣資訊。"
+    "text": "讓我幫你查詢台北的天氣資訊。",
+    "thought_signature": "base64_encoded_string..."
   }
 }
 ```
+
+> **Gemini 2.5+ 注意：** `thought_signature` 是 Gemini 2.5 Pro 以上模型的必要欄位。前端必須在送回 tool result 時原封不動帶回這個字段，否則會報 400 錯誤。
 
 **Response — LLM 回傳文字時：**
 
@@ -142,7 +145,7 @@ Server 啟動後可至 http://localhost:8000/docs 查看 Swagger UI。
 |------|------|
 | `role` | `"user"` / `"assistant"` / `"tool"` |
 | `content` | 文字內容（assistant 呼叫 tool 時為 `null`） |
-| `tool_calls` | assistant 的 tool 呼叫（`[{id, name, arguments}]`） |
+| `tool_calls` | assistant 的 tool 呼叫（`[{id, name, arguments, thought_signature?}]`） |
 | `tool_call_id` | tool result 對應的 function_call id |
 | `name` | tool 名稱（role 為 `"tool"` 時使用） |
 
@@ -161,7 +164,7 @@ curl -s -X POST http://localhost:8000/chat \
       "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
     }]
   }'
-# → {"response": {"type": "function_call", "id": "...", "name": "get_weather", "arguments": {"city": "台北"}, "text": "讓我查查台北的天氣。"}}
+# → {"response": {"type": "function_call", "id": "...", "name": "get_weather", "arguments": {"city": "台北"}, "text": "...", "thought_signature": "abc123..."}}
 ```
 
 **Step 2：** 前端執行 tool 後，送回結果繼續對話
@@ -172,7 +175,7 @@ curl -s -X POST http://localhost:8000/chat \
   -d '{
     "messages": [
       {"role": "user", "content": "台北天氣如何？"},
-      {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1", "name": "get_weather", "arguments": {"city": "台北"}}]},
+      {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1", "name": "get_weather", "arguments": {"city": "台北"}, "thought_signature": "abc123..."}]},
       {"role": "tool", "tool_call_id": "call_1", "name": "get_weather", "content": "{\"temperature\": 22, \"condition\": \"晴天\"}"}
     ],
     "tools": [{
@@ -183,6 +186,8 @@ curl -s -X POST http://localhost:8000/chat \
   }'
 # → {"response": {"type": "text", "content": "台北目前天氣晴朗，氣溫約 22 度。"}}
 ```
+
+> **重要：** Step 2 的 `tool_calls` 中必須包含 Step 1 回傳的 `thought_signature`，否則 Gemini 2.5+ 會報 400 錯誤。
 
 ## 專案結構
 

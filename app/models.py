@@ -20,6 +20,7 @@ class ToolCall(BaseModel):
     id: str
     name: str
     arguments: dict
+    thought_signature: str | None = None  # Gemini 2.5+ thought signature (base64)
 
 
 class Message(BaseModel):
@@ -52,6 +53,7 @@ class FunctionCallResponse(BaseModel):
     name: str
     arguments: dict
     text: str | None = None  # LLM 附帶的文字說明
+    thought_signature: str | None = None  # Gemini 2.5+ thought signature (base64)
 
 
 class TextResponse(BaseModel):

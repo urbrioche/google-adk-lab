@@ -8,6 +8,7 @@ Google GenAI SDK 版 Agent Service — 直接呼叫 Gemini API，不經過 ADK�
 - 程式碼量大幅減少
 """
 
+import base64
 import os
 import uuid
 
@@ -81,15 +82,17 @@ def _convert_messages(messages: list[Message]) -> list[types.Content]:
             if msg.tool_calls:
                 parts = []
                 for tc in msg.tool_calls:
-                    parts.append(
-                        types.Part(
-                            function_call=types.FunctionCall(
-                                id=tc.id,
-                                name=tc.name,
-                                args=tc.arguments,
-                            )
+                    part_kwargs = {
+                        "function_call": types.FunctionCall(
+                            id=tc.id,
+                            name=tc.name,
+                            args=tc.arguments,
                         )
-                    )
+                    }
+                    # Gemini 2.5+ thought_signature round-trip
+                    if tc.thought_signature:
+                        part_kwargs["thought_signature"] = base64.b64decode(tc.thought_signature)
+                    parts.append(types.Part(**part_kwargs))
                 contents.append(types.Content(role="model", parts=parts))
             elif msg.content:
                 contents.append(
@@ -170,10 +173,14 @@ async def run_agent_with_tools(request: ChatRequest) -> ChatResponse:
     for part in parts:
         if part.function_call:
             fc = part.function_call
+            sig = None
+            if part.thought_signature:
+                sig = base64.b64encode(part.thought_signature).decode("ascii")
             function_call_response = FunctionCallResponse(
                 id=fc.id or str(uuid.uuid4()),
                 name=fc.name,
                 arguments=dict(fc.args) if fc.args else {},
+                thought_signature=sig,
             )
         elif part.text:
             collected_text.append(part.text)

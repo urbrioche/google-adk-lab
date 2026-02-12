@@ -7,6 +7,7 @@ ADK Agent Service — 動態建立 Agent，攔截 function_call events。
 3. 執行 runner.run_async()，遍歷 events 攔截 function_call
 """
 
+import base64
 import uuid
 
 from google.adk.agents import Agent
@@ -114,15 +115,17 @@ def _convert_messages_to_contents(
                 # Assistant 決定呼叫 tool — 轉為 function_call parts
                 parts = []
                 for tc in msg.tool_calls:
-                    parts.append(
-                        types.Part(
-                            function_call=types.FunctionCall(
-                                id=tc.id,
-                                name=tc.name,
-                                args=tc.arguments,
-                            )
+                    part_kwargs = {
+                        "function_call": types.FunctionCall(
+                            id=tc.id,
+                            name=tc.name,
+                            args=tc.arguments,
                         )
-                    )
+                    }
+                    # Gemini 2.5+ thought_signature round-trip
+                    if tc.thought_signature:
+                        part_kwargs["thought_signature"] = base64.b64decode(tc.thought_signature)
+                    parts.append(types.Part(**part_kwargs))
                 contents.append(types.Content(role="model", parts=parts))
             elif msg.content:
                 contents.append(
@@ -243,10 +246,14 @@ async def run_agent_with_tools(request: ChatRequest) -> ChatResponse:
                 # Intercept function_call
                 if part.function_call:
                     fc = part.function_call
+                    sig = None
+                    if part.thought_signature:
+                        sig = base64.b64encode(part.thought_signature).decode("ascii")
                     function_call_response = FunctionCallResponse(
                         id=fc.id or str(uuid.uuid4()),
                         name=fc.name,
                         arguments=dict(fc.args) if fc.args else {},
+                        thought_signature=sig,
                     )
                 # Collect text (only from model, skip user echo)
                 elif part.text and event.author != "user":
