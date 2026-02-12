@@ -1,18 +1,18 @@
-# ADK Agent Proxy
+# Agent Proxy
 
-基於 [Google Agent Development Kit (ADK)](https://google.github.io/adk-docs/) 的 FastAPI 後端，實現 **前端委託 Tool Calling** 架構。
+FastAPI 後端，實現 **前端委託 Tool Calling** 架構。支援兩種後端實作供比較。
 
-前端傳送 OpenAI 格式的 tool 定義 + 訊息歷史，ADK Agent（Gemini）決定要呼叫哪個 tool，將 `function_call` 回傳給前端執行。
+前端傳送 OpenAI 格式的 tool 定義 + 訊息歷史，LLM（Gemini）決定要呼叫哪個 tool，將 `function_call` 回傳給前端執行。
 
 ## 架構流程
 
 ```
 前端 → POST /chat {messages, tools}
-  → ADK Agent 分析意圖，決定呼叫哪個 tool
-  → 回傳 {type: "function_call", name, args, id}
+  → LLM 分析意圖，決定呼叫哪個 tool
+  → 回傳 {type: "function_call", name, args, id, text}
 
 前端執行 tool → POST /chat {messages (含 tool_result), tools}
-  → ADK Agent 用 tool 結果產生最終回覆
+  → LLM 用 tool 結果產生最終回覆
   → 回傳 {type: "text", content: "..."}
 ```
 
@@ -26,11 +26,12 @@ uv sync
 
 ### 2. 設定環境變數
 
-複製 `.env` 並填入你的 [Google AI Studio API Key](https://aistudio.google.com/apikey)：
+編輯 `.env`，填入你的 [Google AI Studio API Key](https://aistudio.google.com/apikey)：
 
 ```env
 GOOGLE_GENAI_USE_VERTEXAI=FALSE
 GOOGLE_API_KEY=your-api-key-here
+AGENT_BACKEND=adk          # adk 或 genai
 ```
 
 ### 3. 啟動 Server
@@ -41,11 +42,46 @@ uv run uvicorn app.main:app --reload --port 8000
 
 Server 啟動後可至 http://localhost:8000/docs 查看 Swagger UI。
 
+## 後端比較：ADK vs GenAI SDK
+
+本專案提供兩種後端實作，透過 `.env` 中的 `AGENT_BACKEND` 切換：
+
+### 差異對照
+
+| | ADK 版 (`agent_service.py`) | GenAI SDK 版 (`agent_service_genai.py`) |
+|--|------|------|
+| 程式碼行數 | 261 行 | 188 行 |
+| 核心呼叫方式 | `Agent` → `InMemoryRunner` → `run_async()` 遍歷 events | `client.aio.models.generate_content()` 一次呼叫 |
+| Tool 處理 | 動態生成帶 type annotation 的 Python 函數，讓 ADK introspect | 直接建立 `FunctionDeclaration`，傳給 API |
+| Session 管理 | 建立 `InMemorySession`，注入歷史 events | 不需要，直接傳 contents |
+| Function Call 攔截 | 遍歷 event stream，攔截 `function_call` event | 直接讀取 response parts |
+| 擴展性 | 支援 multi-agent、session 持久化、callbacks | 輕量，純 API 呼叫 |
+| 適用場景 | 複雜 agent 系統、需要 ADK 生態整合 | 簡單 tool calling proxy、快速原型 |
+
+### ADK 版獨有優勢
+
+- Multi-agent 協作（Router → Specialist agents）
+- Session 持久化（長對話記憶）
+- Tool 自動執行（server-side tool execution）
+- Callbacks / Hooks
+- 未來部署到 Vertex AI Agent Engine
+
+### GenAI SDK 版獨有優勢
+
+- 程式碼更簡潔，易於理解和維護
+- 沒有 Runner / Session / Event 等抽象層開銷
+- 依賴更少，啟動更快
+- 對 API 行為有完整控制
+
 ## API
 
 ### `GET /health`
 
-健康檢查。
+健康檢查，回傳包含 `backend` 欄位顯示目前使用的版本。
+
+```json
+{"status": "ok", "backend": "adk"}
+```
 
 ### `POST /chat`
 
@@ -83,7 +119,8 @@ Server 啟動後可至 http://localhost:8000/docs 查看 Swagger UI。
     "type": "function_call",
     "id": "call_abc123",
     "name": "get_weather",
-    "arguments": {"city": "台北"}
+    "arguments": {"city": "台北"},
+    "text": "讓我幫你查詢台北的天氣資訊。"
   }
 }
 ```
@@ -118,9 +155,13 @@ curl -s -X POST http://localhost:8000/chat \
   -H "Content-Type: application/json" \
   -d '{
     "messages": [{"role": "user", "content": "台北天氣如何？"}],
-    "tools": [{"name": "get_weather", "description": "取得天氣", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}]
+    "tools": [{
+      "name": "get_weather",
+      "description": "取得天氣",
+      "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
+    }]
   }'
-# → {"response": {"type": "function_call", "id": "call_1", "name": "get_weather", "arguments": {"city": "台北"}}}
+# → {"response": {"type": "function_call", "id": "...", "name": "get_weather", "arguments": {"city": "台北"}, "text": "讓我查查台北的天氣。"}}
 ```
 
 **Step 2：** 前端執行 tool 後，送回結果繼續對話
@@ -134,26 +175,25 @@ curl -s -X POST http://localhost:8000/chat \
       {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1", "name": "get_weather", "arguments": {"city": "台北"}}]},
       {"role": "tool", "tool_call_id": "call_1", "name": "get_weather", "content": "{\"temperature\": 22, \"condition\": \"晴天\"}"}
     ],
-    "tools": [{"name": "get_weather", "description": "取得天氣", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}]
+    "tools": [{
+      "name": "get_weather",
+      "description": "取得天氣",
+      "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
+    }]
   }'
 # → {"response": {"type": "text", "content": "台北目前天氣晴朗，氣溫約 22 度。"}}
 ```
-
-## 技術細節
-
-- **動態 Tool 生成** — 前端傳入的 tool 定義會被轉為帶有正確 type annotation 的 Python 函數，讓 ADK 能自動 introspect 產生 schema
-- **Function Call 攔截** — 遍歷 `runner.run_async()` 的 events，攔截 `function_call` 回傳給前端，不在後端執行
-- **Stateless** — 每次 request 都建立新的 session，前端負責傳送完整訊息歷史
 
 ## 專案結構
 
 ```
 ├── app/
 │   ├── __init__.py
-│   ├── main.py              # FastAPI 入口 + CORS
-│   ├── models.py            # Pydantic request/response schemas
-│   └── agent_service.py     # ADK Agent 核心邏輯
-├── .env                     # 環境變數（API Key）
+│   ├── main.py                  # FastAPI 入口（透過 AGENT_BACKEND 切換版本）
+│   ├── models.py                # Pydantic request/response schemas
+│   ├── agent_service.py         # ADK 版核心邏輯
+│   └── agent_service_genai.py   # GenAI SDK 版核心邏輯
+├── .env                         # 環境變數（API Key + 後端選擇）
 ├── .gitignore
 ├── pyproject.toml
 └── README.md
