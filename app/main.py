@@ -1,9 +1,15 @@
 """
-FastAPI 入口 — ADK Agent Proxy Server
+FastAPI 入口 — Agent Proxy Server
 
 提供 POST /chat endpoint，接收前端 OpenAI 格式的 messages + tools，
-透過 ADK Agent 決定要呼叫哪個 tool，回傳 function_call 或 text 給前端。
+透過 LLM 決定要呼叫哪個 tool，回傳 function_call 或 text 給前端。
+
+透過環境變數 AGENT_BACKEND 切換後端實作：
+- "adk"   → 使用 Google ADK（預設）
+- "genai" → 使用 google-genai SDK 直接呼叫 Gemini API
 """
+
+import os
 
 from dotenv import load_dotenv
 
@@ -12,13 +18,20 @@ load_dotenv()
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.agent_service import run_agent_with_tools
 from app.models import ChatRequest, ChatResponse
 
+# 根據環境變數選擇後端
+AGENT_BACKEND = os.environ.get("AGENT_BACKEND", "adk").lower()
+
+if AGENT_BACKEND == "genai":
+    from app.agent_service_genai import run_agent_with_tools
+else:
+    from app.agent_service import run_agent_with_tools
+
 app = FastAPI(
-    title="ADK Agent Proxy",
-    description="Google ADK Agent that delegates tool execution to the frontend",
-    version="0.1.0",
+    title="Agent Proxy",
+    description=f"LLM Agent Proxy (backend: {AGENT_BACKEND}) — delegates tool execution to the frontend",
+    version="0.2.0",
 )
 
 # CORS — 允許前端跨域存取
@@ -33,7 +46,7 @@ app.add_middleware(
 
 @app.get("/health")
 async def health_check():
-    return {"status": "ok"}
+    return {"status": "ok", "backend": AGENT_BACKEND}
 
 
 @app.post("/chat", response_model=ChatResponse)
