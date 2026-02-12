@@ -28,6 +28,8 @@ if AGENT_BACKEND == "genai":
 else:
     from app.agent_service import run_agent_with_tools
 
+print(f"🚀 Agent backend: {AGENT_BACKEND}")
+
 app = FastAPI(
     title="Agent Proxy",
     description=f"LLM Agent Proxy (backend: {AGENT_BACKEND}) — delegates tool execution to the frontend",

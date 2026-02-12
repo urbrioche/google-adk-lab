@@ -215,7 +215,10 @@ async def run_agent_with_tools(request: ChatRequest) -> ChatResponse:
     )
 
     # Inject history into session as events
+    # 注意：InMemorySessionService.create_session() 回傳的是 deepcopy，
+    # 直接修改不會影響內部儲存。必須直接操作 service 內部的 sessions dict。
     if history:
+        internal_session = runner.session_service.sessions[app_name][user_id][session.id]
         invocation_id = str(uuid.uuid4())
         for content in history:
             event = Event(
@@ -223,7 +226,7 @@ async def run_agent_with_tools(request: ChatRequest) -> ChatResponse:
                 author="user" if content.role == "user" else "proxy_agent",
                 content=content,
             )
-            session.events.append(event)
+            internal_session.events.append(event)
 
     # 5. Run agent and intercept events
     collected_text = []
